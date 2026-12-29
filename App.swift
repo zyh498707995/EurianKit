@@ -51,10 +51,33 @@ final class DragHeader: NSView {
     override func rightMouseDown(with event: NSEvent) { if let menu = owner?.makeMenu() { NSMenu.popUpContextMenu(menu, with: event, for: self) } }
 }
 final class PassthroughEffect: NSVisualEffectView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+enum IconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 128
+        return c
+    }()
+
+    static func icon(forPath path: String) -> NSImage {
+        let key = path as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let raw = NSWorkspace.shared.icon(forFile: path)
+        let target = NSSize(width: 128, height: 128)
+        let downsampled = NSImage(size: target, flipped: false) { rect in
+            raw.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        cache.setObject(downsampled, forKey: key)
+        return downsampled
+    }
+}
+
 final class ShelfBackground: NSView {
     weak var owner: ShelfController?
     var dragHighlighted = false
     let effect = PassthroughEffect()
+    private var lastMaskSize: NSSize = .zero
+    private var lastMaskRadius: CGFloat = -1
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true; layer?.masksToBounds = true
@@ -76,7 +99,9 @@ final class ShelfBackground: NSView {
         // Backdrop material is rendered by the window server; use its native mask
         // as well as clipping the view layer so it cannot keep the old silhouette.
         let size = bounds.size
-        if size.width > 0 && size.height > 0 {
+        if size.width > 0 && size.height > 0 && (size != lastMaskSize || radius != lastMaskRadius) {
+            lastMaskSize = size
+            lastMaskRadius = radius
             effect.maskImage = NSImage(size: size, flipped: false) { rect in
                 NSColor.black.setFill()
                 NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
@@ -157,7 +182,7 @@ final class ItemTile: NSView, NSDraggingSource {
         self.item = item; self.owner = owner; super.init(frame: .zero)
         wantsLayer = true; layer?.cornerRadius = 6
         let url = item.resolvedURL()
-        icon.image = NSWorkspace.shared.icon(forFile: url.path); icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.image = IconCache.icon(forPath: url.path); icon.imageScaling = .scaleProportionallyUpOrDown
         icon.wantsLayer = true; addSubview(icon)
         label.stringValue = FileManager.default.displayName(atPath: url.path)
         label.alignment = .center; label.lineBreakMode = .byTruncatingMiddle
@@ -575,5 +600,12 @@ final class ShelfController: NSObject, NSWindowDelegate {
         menu.autoenablesItems = false
         return menu
     }
-    func close() { watchGeneration = UUID(); watcher?.cancel(); dailyWatchers.forEach { $0.cancel() }; dailyRefresh?.cancel(); settings?.panel.close(); panel.close() }
+    func close() {
+        watchGeneration = UUID()
+        watcher?.cancel(); watcher = nil
+        dailyWatchers.forEach { $0.cancel() }; dailyWatchers.removeAll()
+        dailyRefresh?.cancel(); dailyRefresh = nil
+        settings?.panel.close(); settings = nil
+        panel.close()
+    }
 }

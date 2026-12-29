@@ -10,7 +10,7 @@ final class LibraryController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         self.app = app
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 440), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
-        window.title = "DeskShelf"; window.subtitle = "收纳框"; window.isReleasedWhenClosed = false
+        window.title = "EurianKit"; window.subtitle = "收纳框"; window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 400); window.setFrameAutosaveName("DeskShelf.Library")
         let split = NSSplitViewController()
         let sidebar = NSViewController(); let side = NSVisualEffectView(); side.material = .sidebar; side.blendingMode = .behindWindow; sidebar.view = side

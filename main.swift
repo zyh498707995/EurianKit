@@ -226,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func openData() { NSWorkspace.shared.open(store.directory) }
     @objc func exportLayout() {
-        let picker = NSSavePanel(); picker.nameFieldStringValue = "DeskShelf-layout.json"; NSApp.activate(ignoringOtherApps: true)
+        let picker = NSSavePanel(); picker.nameFieldStringValue = "EurianKit-layout.json"; NSApp.activate(ignoringOtherApps: true)
         if picker.runModal() == .OK, let url = picker.url {
             do { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; try e.encode(store.library).write(to: url, options: .atomic) }
             catch { alert("导出失败", error.localizedDescription) }
