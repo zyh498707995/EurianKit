@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var store: Store!
     var files: FileStorage!
     var controllers: [UUID: ShelfController] = [:]
@@ -16,11 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let dataOverride = ProcessInfo.processInfo.environment["DESKSHELF_DATA_DIR"].map { URL(fileURLWithPath: $0) }
         do { store = try Store(directory: dataOverride) }
-        catch { alert("DeskShelf 无法读取布局", error.localizedDescription); NSApp.terminate(nil); return }
+        catch { alert("EurianKit 无法读取布局", error.localizedDescription); NSApp.terminate(nil); return }
         files = FileStorage(dataDirectory: store.directory)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "DeskShelf 桌面收纳") { image.isTemplate = true; status.button?.image = image }
-        else { status.button?.title = "▦" }
+        updateStatusIcon()
         applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system")
         installMainMenu()
         installShelfClickMonitors()
@@ -83,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let item = NSMenuItem(title: title, action: selector, keyEquivalent: key); item.target = target; menu.addItem(item)
             }
         }
-        group("DeskShelf", [("关于 DeskShelf", #selector(about), "", self), ("管理收纳框…", #selector(showManager), "0", self), ("收纳框设置…", #selector(activeSettings), ",", self), ("退出 DeskShelf", #selector(quit), "q", self)])
+        group("EurianKit", [("关于 EurianKit", #selector(about), "", self), ("管理收纳框…", #selector(showManager), "0", self), ("收纳框设置…", #selector(activeSettings), ",", self), ("退出 EurianKit", #selector(quit), "q", self)])
         group("文件", [("新建收纳框", #selector(newShelf), "n", self), ("Codex 每日收纳", #selector(enableDailyShelf), "", self), ("打开所选项目", #selector(activeOpen), "o", self), ("收纳项目…", #selector(activeAdd), "", self)])
         group("编辑", [("撤销", Selector(("undo:")), "z", nil), ("剪切", #selector(NSText.cut(_:)), "x", nil), ("复制", #selector(NSText.copy(_:)), "c", nil), ("粘贴", #selector(NSText.paste(_:)), "v", nil), ("全选", #selector(NSText.selectAll(_:)), "a", nil)])
         group("显示", [("显示或隐藏收纳框", #selector(toggleHidden), "h", self), ("找回收纳框", #selector(resetPositions), "", self), ("跟随系统外观", #selector(systemAppearance), "", self), ("浅色外观", #selector(lightAppearance), "", self), ("深色外观", #selector(darkAppearance), "", self)])
@@ -108,14 +107,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func activeSettings() { activeController?.showAppearance() }
     @objc func activeOpen() { activeController?.selectedTile?.open() }
     @objc func activeAdd() { activeController?.addFiles() }
-    func rebuildMenu() {
-        let menu = NSMenu()
-        let title = NSMenuItem(title: "DeskShelf · 桌面收纳", action: nil, keyEquivalent: ""); menu.addItem(title); menu.addItem(.separator())
-        for (text, action, key) in [("管理收纳框…", #selector(showManager), "0"), ("新建收纳框", #selector(newShelf), "n"), ("Codex 每日收纳", #selector(enableDailyShelf), ""), (hidden ? "显示所有收纳框" : "隐藏所有收纳框", #selector(toggleHidden), "h"), ("把收纳框移回当前屏幕", #selector(resetPositions), ""), ("打开布局数据文件夹", #selector(openData), ""), ("导出布局…", #selector(exportLayout), ""), ("关于与使用说明", #selector(about), ""), ("退出 DeskShelf", #selector(quit), "q")] {
-            let item = NSMenuItem(title: text, action: action, keyEquivalent: key); item.target = self; menu.addItem(item)
-            if ["新建收纳框", "把收纳框移回当前屏幕", "导出布局…", "关于与使用说明"].contains(text) { menu.addItem(.separator()) }
+    func updateStatusIcon() {
+        let lowLatency = GameLatencyGuard.isEnabled()
+        let symbol = lowLatency ? "bolt.circle.fill" : "square.grid.2x2"
+        let desc = lowLatency ? "EurianKit（游戏低延迟模式已开启）" : "EurianKit 个人工具箱"
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: desc) {
+            image.isTemplate = true
+            status.button?.image = image
+            status.button?.title = ""
+        } else {
+            status.button?.title = lowLatency ? "⚡" : "▦"
         }
+        status.button?.toolTip = desc
+    }
+
+    @objc func toggleGameLowLatency() {
+        GameLatencyGuard.toggle { [weak self] _, error in
+            guard let self = self else { return }
+            self.updateStatusIcon()
+            self.rebuildMenu()
+            if let error = error {
+                self.alert("游戏低延迟模式切换失败", error)
+            }
+        }
+    }
+
+    @objc func openAntigravityFolder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        AntigravityFiles.openFolderInFinder(url)
+    }
+
+    @objc func revealAntigravityItem(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        AntigravityFiles.revealInFinder(url)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        updateStatusIcon()
+        rebuildMenuItems(in: menu)
+    }
+
+    func rebuildMenu() {
+        let menu = status.menu ?? NSMenu()
+        menu.delegate = self
+        rebuildMenuItems(in: menu)
         status.menu = menu
+    }
+
+    private func rebuildMenuItems(in menu: NSMenu) {
+        menu.removeAllItems()
+        let lowLatency = GameLatencyGuard.isEnabled()
+
+        let title = NSMenuItem(title: "EurianKit · 个人工具箱", action: nil, keyEquivalent: "")
+        menu.addItem(title)
+        menu.addItem(.separator())
+
+        let gameToggle = NSMenuItem(title: "游戏低延迟模式（锁定关闭 awdl0）", action: #selector(toggleGameLowLatency), keyEquivalent: "g")
+        gameToggle.target = self
+        gameToggle.state = lowLatency ? .on : .off
+        menu.addItem(gameToggle)
+
+        let gameState = NSMenuItem(title: lowLatency ? "    状态：已开启（Wi-Fi 低延迟守护中）" : "    状态：未开启（正常隔空投送/通用控制）", action: nil, keyEquivalent: "")
+        gameState.isEnabled = false
+        menu.addItem(gameState)
+        menu.addItem(.separator())
+
+        let agyItem = NSMenuItem(title: "Antigravity 生成文件", action: nil, keyEquivalent: "")
+        agyItem.submenu = AntigravityFiles.buildSubmenu(
+            target: self,
+            openAction: #selector(openAntigravityFolder(_:)),
+            revealAction: #selector(revealAntigravityItem(_:))
+        )
+        menu.addItem(agyItem)
+        menu.addItem(.separator())
+
+        for (text, action, key) in [("管理收纳框…", #selector(showManager), "0"), ("新建收纳框", #selector(newShelf), "n"), ("Codex 每日收纳", #selector(enableDailyShelf), ""), (hidden ? "显示所有收纳框" : "隐藏所有收纳框", #selector(toggleHidden), "h"), ("把收纳框移回当前屏幕", #selector(resetPositions), ""), ("打开布局数据文件夹", #selector(openData), ""), ("导出布局…", #selector(exportLayout), ""), ("关于 EurianKit", #selector(about), ""), ("退出 EurianKit", #selector(quit), "q")] {
+            let item = NSMenuItem(title: text, action: action, keyEquivalent: key); item.target = self; menu.addItem(item)
+            if ["新建收纳框", "把收纳框移回当前屏幕", "导出布局…", "关于 EurianKit"].contains(text) { menu.addItem(.separator()) }
+        }
     }
     @objc func newShelf() {
         var shelf = Shelf(); shelf.title = "收纳框 \(store.library.shelves.count + 1)"
@@ -164,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc func about() {
-        alert("DeskShelf \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3") · 桌面收纳", "拖入应用会添加快捷入口，拖入文件或文件夹会移动本体。双击打开。\n\n• 拖动标题移动，拖边缘缩放\n• 双击标题展开收起，点 ••• 调整外观\n• 单击选中，方向键切换，Return 打开\n• 右键可分享、调整顺序或移回原位\n• 移除收纳框不会删除真实收纳文件夹\n• 菜单栏 ▦ 可创建更多收纳框\n\n免费开源 · 无网络请求 · 只在明确拖入时移动本体\n布局导出含本机文件路径，请勿直接公开。")
+        alert("EurianKit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0") · 个人工具箱", "集成桌面收纳与系统快捷开关：\n\n• 顶部菜单栏一键开关「游戏低延迟模式」（持续锁定关闭 awdl0，开启后菜单栏图标变为 ⚡）\n• 拖入应用添加快捷入口，拖入文件或文件夹移动本体\n• 拖动标题移动，拖边缘缩放，双击标题展开收起\n• 点 ••• 调整外观，菜单栏可管理所有收纳框\n\n所有原 DeskShelf 布局与文件均已自动保留。")
     }
     func scheduleSave() {
         saveTimer?.invalidate()
